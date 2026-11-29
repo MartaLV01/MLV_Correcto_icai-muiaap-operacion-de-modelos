@@ -16,6 +16,7 @@ from typing import Annotated
 from fastapi import Depends, Request, Response  # noqa: F401 - pista para S10.4c
 
 from wine_api.security import ClientDep
+from wine_api.errors import RateLimitExceededError
 
 logger = logging.getLogger("wine_api.rate_limit")
 
@@ -50,7 +51,7 @@ class FixedWindowRateLimiter:
     def hit(self, key: str, limit: int) -> RateLimitDecision:
         """Cuenta una petición de `key` si cabe en su cuota de `limit`."""
 
-        # TODO S10.4b: implementa la ventana fija dentro de `with self._lock:`.
+        # DONE -> TODO S10.4b: implementa la ventana fija dentro de `with self._lock:`.
         # - Si la ventana de `key` no existe o ya ha pasado `window_seconds`
         #   desde su inicio, empieza una nueva en `self.clock()`.
         # - Si ya hay `limit` peticiones, deniega SIN contar y calcula
@@ -60,7 +61,37 @@ class FixedWindowRateLimiter:
         # Usa `self.clock()`, nunca `time.time()`: así los tests controlan el
         # reloj. Mira `usage()` para ver cómo se lee `_windows`.
         # Comprobación: los tres primeros tests de tests/test_s10_4_rate_limit.py
-        raise NotImplementedError("TODO S10.4b")
+        #raise NotImplementedError("TODO S10.4b")
+
+        with self._lock:
+            now = self.clock()
+            start, count = self._windows.get(key, (now, 0))
+
+            # Si la ventana ha expirado, comenzamos una nueva.
+            if now - start >= self.window_seconds:
+                start = now
+                count = 0
+
+            # Si se ha alcanzado el límite, rechazamos sin contar.
+            if count >= limit:
+                retry_after = math.ceil(
+                    self.window_seconds - (now - start)
+                )
+                return RateLimitDecision(
+                    allowed=False,
+                    remaining=0,
+                    retry_after=retry_after,
+                )
+
+            # La petición está permitida.
+            count += 1
+            self._windows[key] = (start, count)
+
+            return RateLimitDecision(
+                allowed=True,
+                remaining=limit - count,
+                retry_after=0,
+            )
 
     def usage(self, key: str) -> int:
         """Peticiones contadas para `key` en la ventana actual."""
@@ -81,10 +112,10 @@ def get_rate_limiter(request: Request) -> FixedWindowRateLimiter:
 RateLimiterDep = Annotated[FixedWindowRateLimiter, Depends(get_rate_limiter)]
 
 
-def enforce_rate_limit(client: ClientDep, limiter: RateLimiterDep) -> None:
+def enforce_rate_limit(client: ClientDep, limiter: RateLimiterDep, response: Response) -> None:
     """Cuenta la petición del cliente autenticado o lanza un `429`."""
 
-    # TODO S10.4c: cuenta la petición con `limiter.hit(...)` usando el nombre
+    # DONE -> TODO S10.4c: cuenta la petición con `limiter.hit(...)` usando el nombre
     # del cliente como clave y su `rate_limit_per_minute` como límite.
     # - Si no se permite, lanza `RateLimitExceededError` con `Retry-After`.
     # - Si se permite, añade a la respuesta `X-RateLimit-Limit` y
@@ -93,4 +124,21 @@ def enforce_rate_limit(client: ClientDep, limiter: RateLimiterDep) -> None:
     #   `response: Response`.
     # ¿Por qué esta dependencia va DESPUÉS de autenticar y autorizar?
     # Comprobación: uv run pytest -q tests/test_s10_4_rate_limit.py
-    raise NotImplementedError("TODO S10.4c")
+    #raise NotImplementedError("TODO S10.4c")
+
+    decision = limiter.hit(
+        key=client.name,
+        limit=client.rate_limit_per_minute,
+    )
+
+    if not decision.allowed:
+        raise RateLimitExceededError(
+            retry_after=decision.retry_after
+        )
+
+    response.headers["X-RateLimit-Limit"] = str(
+        client.rate_limit_per_minute
+    )
+    response.headers["X-RateLimit-Remaining"] = str(
+        decision.remaining
+    )

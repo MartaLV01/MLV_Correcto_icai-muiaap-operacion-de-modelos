@@ -21,14 +21,19 @@ Scope = Literal["predict", "admin"]
 class ClientConfig(BaseModel):
     """Credencial, permisos y cuota de un cliente de la API."""
 
-    # TODO S10.1a: declara los tres campos de un cliente:
+    # DONE -> TODO S10.1a: declara los tres campos de un cliente:
     # - `key`: la API key. ¿Qué tipo de Pydantic evita que aparezca en un
     #   `repr`, en un `print` o en un log? Investiga `SecretStr` y cómo se lee
     #   su valor cuando de verdad lo necesitas.
+    # Porque evita que una API Key aparezca accidentalmente al imprimir el objeto
     # - `scopes`: lista de `Scope`; un scope desconocido debe fallar al arrancar.
     # - `rate_limit_per_minute`: entero estrictamente positivo, 60 por defecto
     #   (`Field` con una restricción numérica).
     # Comprobación: tests/test_s10_1_settings.py (repr y configuración inválida).
+
+    key: SecretStr
+    scopes: list[Scope]
+    rate_limit_per_minute: int = Field(default=60, gt=0)
 
 
 class Settings(BaseSettings):
@@ -40,7 +45,7 @@ class Settings(BaseSettings):
 
     mode: Literal["ready", "unavailable"] = "ready"
 
-    # TODO S10.1b: añade el resto de la configuración con valores por defecto
+    # DONE -> TODO S10.1b: añade el resto de la configuración con valores por defecto
     # SEGUROS (la API debe arrancar sin `.env`, pero sin abrir nada):
     # - `clients`: diccionario nombre -> ClientConfig, vacío por defecto. Sin
     #   clientes no hay claves válidas: es la decisión «fail closed».
@@ -51,4 +56,22 @@ class Settings(BaseSettings):
     # configuración debe obligar a listar los orígenes.
     # ¿Por qué un error de configuración debe impedir arrancar en lugar de
     # aparecer en la primera petición?
+    # Porque queremos que cada instancia de Settings tenga su propio diccionario y su propia lista
+    # Así evitamos compartir accidentalmente objetos mutables entre instancias
     # Comprobación: uv run pytest -q tests/test_s10_1_settings.py
+
+    clients: dict[str, ClientConfig] = Field(default_factory=dict)
+
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:8501"]
+    )
+
+    docs_enabled: bool = True
+
+    @field_validator("cors_origins")
+    @classmethod
+    def reject_wildcard_origin(cls, origins: list[str]) -> list[str]:
+        if "*" in origins:
+            raise ValueError("Wildcard CORS origins are not allowed")
+        return origins
+
