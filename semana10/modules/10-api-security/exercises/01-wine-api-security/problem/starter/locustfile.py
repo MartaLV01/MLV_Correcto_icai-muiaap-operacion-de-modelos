@@ -35,21 +35,46 @@ INVALID_FEATURES = {**VALID_FEATURES, "ph": 7.0}
 class WineApiUser(HttpUser):
     wait_time = between(0.5, 2)
 
-    # TODO S10.7a: añade `on_start` para que cada usuario simulado envíe la
+    # DONE -> TODO S10.7a: añade `on_start` para que cada usuario simulado envíe la
     # cabecera `X-API-Key` en todas sus peticiones. La clave se lee de la
     # variable de entorno `LOCUST_API_KEY`: nunca la escribas en este archivo.
     # Investiga `self.client.headers` en la documentación de Locust
     # («HttpSession»). Comprobación: sin este paso, todas las predicciones
     # fallan con 401.
 
+    def on_start(self) -> None:
+        api_key = os.getenv("LOCUST_API_KEY")
+
+        if not api_key:
+            raise RuntimeError(
+                "La variable de entorno LOCUST_API_KEY no está configurada."
+            )
+
+        self.client.headers["X-API-Key"] = api_key
+
     @task(8)
     def predict(self) -> None:
         self.client.post("/v1/predictions", json={"features": VALID_FEATURES})
 
-    # TODO S10.7b: añade una tarea de peso 1 que envíe `INVALID_FEATURES` y
+    # DONE -> TODO S10.7b: añade una tarea de peso 1 que envíe `INVALID_FEATURES` y
     # trate el `422` como ÉXITO (es la respuesta correcta a un payload inválido)
     # y cualquier otro status como fallo. Investiga `catch_response=True` y
     # dale un `name=` distinto para que salga en otra fila del informe.
+
+    @task(1)
+    def predict_invalid(self) -> None:
+        with self.client.post(
+            "/v1/predictions",
+            json={"features": INVALID_FEATURES},
+            catch_response=True,
+            name="/v1/predictions [422 esperado]",
+        ) as response:
+            if response.status_code == 422:
+                response.success()
+            else:
+                response.failure(
+                    f"Se esperaba 422 y se recibió {response.status_code}"
+                )
 
     @task(1)
     def health(self) -> None:

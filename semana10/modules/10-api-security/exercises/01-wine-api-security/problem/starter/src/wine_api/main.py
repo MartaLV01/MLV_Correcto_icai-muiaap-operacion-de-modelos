@@ -13,14 +13,15 @@ from wine_api.request_id import request_id_middleware
 from wine_api.routers import admin, health, predictions
 from wine_api.settings import Settings
 
-# TODO S10.6b: ¿qué versión semántica corresponde a una API que pasa a exigir
+# DONE -> TODO S10.6b: ¿qué versión semántica corresponde a una API que pasa a exigir
 # `X-API-Key` a clientes que hasta ahora llamaban sin clave? Actualiza
 # `API_VERSION`, explica la autenticación, los scopes y el `429` en
 # `API_DESCRIPTION` y añade el tag `admin` con su descripción a `OPENAPI_TAGS`.
 # Después regenera el contrato (S10.6c):
 #   uv run python -m wine_api.export_openapi && git diff contracts/openapi.json
 # Comprobación: tests/test_s10_6_openapi.py
-API_VERSION = "1.1.0"
+# API_VERSION = "1.1.0" #ORIGINAL
+API_VERSION = "2.0.0" #106b
 
 API_DESCRIPTION = """
 Servicio de inferencia del proyecto **Wine Quality** de Operación de Modelos.
@@ -29,11 +30,30 @@ Servicio de inferencia del proyecto **Wine Quality** de Operación de Modelos.
 - Todos los errores comparten el sobre `ErrorResponse`; programa contra
   `error.code`, no contra `error.message`.
 - La predicción es determinista y docente: no es una garantía de calidad.
+
+### Autenticación y autorización
+
+- Todos los endpoints protegidos requieren una API key mediante la cabecera
+  `X-API-Key`.
+- Cada cliente tiene asignados scopes. El scope `predict` permite realizar
+  predicciones y el scope `admin` permite consultar el consumo de los clientes.
+- Las peticiones sin una clave válida reciben `401`; las que no tienen el
+  scope requerido reciben `403`.
+
+### Limitación de peticiones
+
+- Cada cliente tiene un límite de peticiones por minuto.
+- Al superar el límite, la API devuelve `429 Too Many Requests`.
+- La cabecera `Retry-After` indica los segundos que deben esperarse antes
+  de volver a intentarlo.
+- Las respuestas incluyen `X-RateLimit-Limit` y
+  `X-RateLimit-Remaining`.
 """
 
 OPENAPI_TAGS = [
     {"name": "health", "description": "Disponibilidad del servicio y del modelo."},
     {"name": "predictions", "description": "Inferencia de calidad de vino tinto."},
+    {"name": "admin", "description": "Administración y consulta del consumo de los clientes."},
 ]
 
 
@@ -51,7 +71,7 @@ def create_app(
         app.state.predictor = predictor or build_predictor(settings.mode)
         yield
 
-    # TODO S10.5b: con `settings.docs_enabled` en `False`, `/docs`, `/redoc` y
+    # DONE -> TODO S10.5b: con `settings.docs_enabled` en `False`, `/docs`, `/redoc` y
     # `/openapi.json` deben responder 404. Investiga los parámetros `docs_url`,
     # `redoc_url` y `openapi_url` de `FastAPI(...)`. ¿Desactivar la
     # documentación protege la API o solo reduce lo que se anuncia?
@@ -61,13 +81,16 @@ def create_app(
         summary="Predicción de la banda de calidad de vinos tintos.",
         description=API_DESCRIPTION,
         openapi_tags=OPENAPI_TAGS,
+        docs_url="/docs" if settings.docs_enabled else None, #10.5b
+        redoc_url="/redoc" if settings.docs_enabled else None, #10.5b
+        openapi_url="/openapi.json" if settings.docs_enabled else None, #10.5b
         lifespan=lifespan,
     )
     app.state.settings = settings
     app.state.rate_limiter = rate_limiter or FixedWindowRateLimiter()
 
     app.middleware("http")(request_id_middleware)
-    # TODO S10.5a: añade `CORSMiddleware` con los orígenes de
+    # DONE -> TODO S10.5a: añade `CORSMiddleware` con los orígenes de
     # `settings.cors_origins` (nunca "*"), solo los métodos y cabeceras que usa
     # el front (`Content-Type` y `X-API-Key`), sin credenciales, y expón
     # `X-Request-Id`, `Retry-After` y `X-RateLimit-Remaining` para que el
@@ -76,6 +99,19 @@ def create_app(
     # añade es el más externo.
     # Comprobación: uv run pytest -q tests/test_s10_5_cors.py
     install_error_handlers(app)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-API-Key"],
+        allow_credentials=False,
+        expose_headers=[
+            "X-Request-Id",
+            "Retry-After",
+            "X-RateLimit-Remaining",
+        ],
+    )
+
     app.include_router(health.router)
     app.include_router(predictions.router)
     app.include_router(admin.router)

@@ -1,8 +1,12 @@
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Depends
 
+from wine_api.security import authenticate_client #10.2f
+from wine_api.security import ClientDep #10.2f
+from wine_api.security import require_scope # 10.3c
+from wine_api.rate_limit import enforce_rate_limit #10.4d
 from wine_api.dependencies import PredictorDep, RequestIdDep
 from wine_api.schemas import (
     VALID_FEATURES_EXAMPLE,
@@ -30,23 +34,36 @@ PREDICTION_EXAMPLES = {
     },
 }
 
-# TODO S10.2f: protege TODAS las operaciones de este router declarando la
+# DONE -> TODO S10.2f: protege TODAS las operaciones de este router declarando la
 # autenticación en `dependencies=[...]` del `APIRouter` (no en cada ruta ni en
 # `include_router()`). ¿Qué ventaja tiene declararla una sola vez aquí?
-# TODO S10.3c: sustituye la autenticación a secas por `require_scope("predict")`.
-# TODO S10.4d: añade `enforce_rate_limit` DESPUÉS del scope: FastAPI resuelve
+# DONE -> TODO S10.3c: sustituye la autenticación a secas por `require_scope("predict")`.
+# DONE -> TODO S10.4d: añade `enforce_rate_limit` DESPUÉS del scope: FastAPI resuelve
 # las dependencias en el orden en que las declaras.
-# TODO S10.6a: documenta en `responses=` los 401, 403 y 429 con `ErrorResponse`
+# DONE -> TODO S10.6a: documenta en `responses=` los 401, 403 y 429 con `ErrorResponse`
 # (y la cabecera `Retry-After` del 429; investiga el campo `headers` de una
 # respuesta en OpenAPI). Comprobación: tests/test_s10_6_openapi.py
 router = APIRouter(
     prefix="/v1/predictions",
     tags=["predictions"],
+    #dependencies=[Depends(authenticate_client)], #10.2f
+    dependencies=[Depends(require_scope("predict")), #10.3c
+                    Depends(enforce_rate_limit), #10.4d
+                ], 
     responses={
         400: {"model": ErrorResponse, "description": "El cuerpo no es JSON válido."},
-        422: {
+        401: {"model": ErrorResponse, "description": "API key ausente o inválida."},
+        403: {"model": ErrorResponse, "description": "El cliente no tiene el scope predict."},
+        422: {"model": ErrorResponse, "description": "JSON válido que incumple campos, tipos o rangos."},
+        429: {
             "model": ErrorResponse,
-            "description": "JSON válido que incumple campos, tipos o rangos.",
+            "description": "Se ha superado el límite de peticiones.",
+            "headers": {
+                "Retry-After": {
+                    "description": "Segundos que deben esperarse antes de reintentar.",
+                    "schema": {"type": "integer"},
+                },
+            },
         },
         503: {"model": ErrorResponse, "description": "El modelo no está cargado."},
     },

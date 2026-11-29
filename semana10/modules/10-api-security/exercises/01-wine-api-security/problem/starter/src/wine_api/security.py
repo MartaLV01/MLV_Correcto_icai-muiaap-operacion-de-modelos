@@ -19,17 +19,22 @@ from fastapi.security import APIKeyHeader  # noqa: F401 - pista para S10.2d
 
 from wine_api.dependencies import RequestIdDep, SettingsDep
 from wine_api.settings import Scope
+from wine_api.errors import AuthenticationError, PermissionDeniedError
 
 logger = logging.getLogger("wine_api.security")
 
 API_KEY_HEADER = "X-API-Key"
 
-# TODO S10.2d: declara `api_key_header`, el esquema de seguridad que lee la
+# DONE -> TODO S10.2d: declara `api_key_header`, el esquema de seguridad que lee la
 # cabecera `API_KEY_HEADER`. Investiga `APIKeyHeader` y su parámetro
 # `auto_error`: si lo dejas en `True`, FastAPI responde por ti con su propio
 # error y se rompe el sobre `ErrorResponse`. Añade una `description` para
 # Swagger. Comprobación: /docs muestra el botón «Authorize».
-
+api_key_header = APIKeyHeader(
+    name=API_KEY_HEADER,
+    auto_error=False,
+    description="API key del cliente, enviada en la cabecera X-API-Key.",
+)
 
 @dataclass(frozen=True)
 class AuthenticatedClient:
@@ -41,7 +46,8 @@ class AuthenticatedClient:
 
 
 def authenticate_client(
-    settings: SettingsDep, request_id: RequestIdDep
+    settings: SettingsDep, request_id: RequestIdDep, 
+    api_key: Annotated[str | None, Security(api_key_header)],
 ) -> AuthenticatedClient:
     """Identifica al cliente por su API key o lanza `AuthenticationError`."""
 
@@ -56,8 +62,30 @@ def authenticate_client(
     # - si falta o no coincide, registra el intento con `logger.warning` (con
     #   el `request_id`, NUNCA con la clave) y lanza `AuthenticationError`.
     # Comprobación: uv run pytest -q tests/test_s10_2_authentication.py
-    raise NotImplementedError("TODO S10.2e")
+    #raise NotImplementedError("TODO S10.2e")
 
+    """Identifica al cliente por su API key o lanza AuthenticationError."""
+
+    if api_key is not None:
+        for name, config in settings.clients.items():
+            configured_key = config.key.get_secret_value()
+
+            if secrets.compare_digest(
+                api_key.encode(),
+                configured_key.encode(),
+            ):
+                return AuthenticatedClient(
+                    name=name,
+                    scopes=frozenset(config.scopes),
+                    rate_limit_per_minute=config.rate_limit_per_minute,
+                )
+
+    logger.warning(
+        "Autenticación fallida. request_id=%s",
+        request_id,
+    )
+
+    raise AuthenticationError()
 
 ClientDep = Annotated[AuthenticatedClient, Security(authenticate_client)]
 
@@ -65,10 +93,18 @@ ClientDep = Annotated[AuthenticatedClient, Security(authenticate_client)]
 def require_scope(scope: Scope) -> Callable[..., AuthenticatedClient]:
     """Crea una dependencia que exige `scope`; se declara en el `APIRouter`."""
 
-    # TODO S10.3b: devuelve una función interna que reciba `client: ClientDep`
+    # DONE -> TODO S10.3b: devuelve una función interna que reciba `client: ClientDep`
     # y lance `PermissionDeniedError` si `scope` no está en `client.scopes`.
     # Es una «factoría de dependencias»: `require_scope("admin")` devuelve la
     # dependencia que luego se usa en `dependencies=[Depends(...)]`.
     # ¿Por qué falta de scope es 403 y no 401?
     # Comprobación: uv run pytest -q tests/test_s10_3_authorization.py
-    raise NotImplementedError("TODO S10.3b")
+    #raise NotImplementedError("TODO S10.3b")
+
+    def check_scope(client: ClientDep) -> AuthenticatedClient:
+        if scope not in client.scopes:
+            raise PermissionDeniedError()
+
+        return client
+
+    return check_scope

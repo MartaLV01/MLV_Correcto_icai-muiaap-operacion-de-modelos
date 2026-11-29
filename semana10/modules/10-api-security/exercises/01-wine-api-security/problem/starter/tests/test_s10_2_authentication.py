@@ -25,7 +25,7 @@ def test_missing_key_returns_401_and_health_stays_public(
     assert anonymous_client.get("/health").status_code == 200
 
     response = anonymous_client.post("/v1/predictions", json=valid_payload)
-
+    #print(response.json())
     assert_unauthorized(response)
 
 
